@@ -168,6 +168,7 @@ func (m *Module) Start(
 			Message:  "Linux -> phone published clipboard",
 			Fields: map[string]string{
 				"bytes":          fmt.Sprint(initialContent.Size()),
+				"mime_type":      initialContent.MIME(),
 				"correlation_id": shortID(correlationID),
 			},
 		})

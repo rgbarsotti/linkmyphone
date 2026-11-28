@@ -2,6 +2,7 @@ package phonehost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -166,6 +167,12 @@ func isPermanentFailure(err error) bool {
 	}
 	var service *servicedcg.HTTPError
 	if errors.As(err, &service) {
+		// The phone answers 403 with code LTWOff when Link to Windows is
+		// off. Opening the app clears it. Exiting here made the service
+		// hit its start limit and stay down. Hub 403 stays permanent below.
+		if service.StatusCode == http.StatusForbidden {
+			return false
+		}
 		return permanentHTTP(service.StatusCode)
 	}
 	var hub *signalrtransport.HTTPError
@@ -210,6 +217,9 @@ func retryAfter(err error, now time.Time) time.Duration {
 
 // Do not log HTTP bodies, bearer tokens, account payloads or OAuth descriptions.
 func retryReason(err error) string {
+	if err != nil && strings.Contains(err.Error(), "target peer not answering") {
+		return "phone not answering"
+	}
 	var oauth *msa.OAuthError
 	if errors.As(err, &oauth) {
 		return "Microsoft authentication: " + oauth.Code
@@ -224,9 +234,35 @@ func retryReason(err error) string {
 	}
 	var service *servicedcg.HTTPError
 	if errors.As(err, &service) {
+		if code := dcgErrorCode(service.Body); code != "" {
+			return fmt.Sprintf("DCG service HTTP %d %s", service.StatusCode, code)
+		}
 		return fmt.Sprintf("DCG service HTTP %d", service.StatusCode)
 	}
 	return "session interrupted or cloud unavailable"
+}
+
+// dcgErrorCode keeps only a short machine code from a service body.
+// The rest of the body can carry account text and must not be logged.
+func dcgErrorCode(body string) string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		return ""
+	}
+	code := parsed.Error.Code
+	if len(code) == 0 || len(code) > 24 {
+		return ""
+	}
+	for _, r := range code {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return ""
+		}
+	}
+	return code
 }
 
 func refreshDeadline(issuedAt time.Time, msaLifetime int, dcgExpiry time.Time, margin time.Duration) time.Time {

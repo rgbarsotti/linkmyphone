@@ -3,7 +3,7 @@ Description=LinkMyPhone user runtime
 Documentation=https://github.com/YMGPwcca/linkmyphone
 After=graphical-session.target
 PartOf=graphical-session.target
-StartLimitIntervalSec=60
+StartLimitIntervalSec=600
 StartLimitBurst=5
 
 [Service]
@@ -12,7 +12,7 @@ NotifyAccess=main
 TimeoutStartSec=infinity
 ExecStart=%h/.local/bin/linkmyphone run
 Restart=on-failure
-RestartSec=5s
+RestartSec=30s
 TimeoutStopSec=20s
 KillMode=mixed
 UMask=0077

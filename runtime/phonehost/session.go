@@ -345,6 +345,15 @@ func (s *Session) reportRuntimeError(err error) {
 	}
 }
 
+// RequestRecovery drops the session after the phone missed two reachability
+// probes. The reason is fixed so a clipboard error cannot reach the log.
+func (s *Session) RequestRecovery() {
+	if s == nil {
+		return
+	}
+	s.reportRuntimeError(errors.New("phonehost: target peer not answering"))
+}
+
 func normalizeConfig(cfg *Config) error {
 	if cfg.StatePath == "" {
 		path, err := authstate.DefaultPath()

@@ -76,6 +76,45 @@ func TestSupervisorStableSessionResetsBackoff(t *testing.T) {
 	}
 }
 
+func TestSupervisorServiceForbiddenRetriesWithoutBody(t *testing.T) {
+	var opens int
+	var reasons []string
+	rep := kernel.ReporterFunc(func(ev kernel.Event) {
+		if ev.Message == "session recovering" {
+			reasons = append(reasons, ev.Fields["reason"])
+		}
+	})
+	open := func(context.Context, Config, kernel.Reporter) (*Session, error) {
+		opens++
+		if opens == 1 {
+			return nil, fmt.Errorf("phonehost: peer presence: %w", &servicedcg.HTTPError{StatusCode: http.StatusForbidden, Body: "secret-body"})
+		}
+		return &Session{Target: servicedcg.DeviceInfo{ID: "phone"}, cancel: func() {}}, nil
+	}
+	err := supervise(context.Background(), Config{StatePath: "unused"}, rep,
+		func(context.Context, *Session) error { return nil },
+		open,
+		func(context.Context, time.Duration) error { return nil },
+		time.Now, noJitter)
+	if err != nil || opens != 2 {
+		t.Fatalf("err=%v opens=%d", err, opens)
+	}
+	if len(reasons) != 1 || reasons[0] != "DCG service HTTP 403" || strings.Contains(reasons[0], "secret") {
+		t.Fatalf("reasons=%v", reasons)
+	}
+}
+
+func TestRetryReasonKeepsOnlyTheServiceCode(t *testing.T) {
+	err := fmt.Errorf("wrap: %w", &servicedcg.HTTPError{
+		StatusCode: http.StatusForbidden,
+		Body:       `{"error":{"code":"LTWOff","message":"account secret should stay out"}}`,
+	})
+	got := retryReason(err)
+	if got != "DCG service HTTP 403 LTWOff" || strings.Contains(got, "secret") || strings.Contains(got, "account") {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestSupervisorPermanentFailuresDoNotRetry(t *testing.T) {
 	for _, failure := range []error{
 		permanent(errors.New("bad state")), &bootstrap.PersistenceError{Err: errors.New("disk full")}, bootstrap.ErrIdentityMismatch,

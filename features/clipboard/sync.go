@@ -197,6 +197,7 @@ type publishJob struct {
 type publishResult struct {
 	generation    uint64
 	size          int
+	mime          string
 	correlationID string
 	err           error
 }
@@ -223,6 +224,7 @@ func startClipboardPublisher(
 				result := publishResult{
 					generation:    job.generation,
 					size:          content.Size(),
+					mime:          content.MIME(),
 					correlationID: correlationID,
 					err:           err,
 				}
@@ -382,6 +384,8 @@ func (i *instance) run(ctx context.Context, clientErr <-chan error) {
 		startPolling(nil)
 	}
 
+	go i.watchPeer(ctx)
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -469,6 +473,7 @@ func (i *instance) run(ctx context.Context, clientErr <-chan error) {
 				Message:  "Linux -> phone published clipboard",
 				Fields: map[string]string{
 					"bytes":          fmt.Sprint(result.size),
+					"mime_type":      result.mime,
 					"correlation_id": shortID(result.correlationID),
 					"generation":     fmt.Sprint(result.generation),
 				},

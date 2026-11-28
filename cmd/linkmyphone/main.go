@@ -72,9 +72,32 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "\n[FAIL] %v\n", err)
+		fmt.Fprintf(os.Stderr, "\n[FAIL] %s\n", publicFailure(err))
 		os.Exit(1)
 	}
+}
+
+// publicFailure drops HTTP bodies. Those strings can carry account data,
+// and the journal keeps whatever this prints.
+func publicFailure(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	if i := strings.Index(s, "HTTP "); i >= 0 {
+		rest := s[i+5:]
+		j := 0
+		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
+			j++
+		}
+		if j > 0 {
+			return s[:i+5+j]
+		}
+	}
+	if len(s) > 160 {
+		return s[:160]
+	}
+	return s
 }
 
 func usage() {
