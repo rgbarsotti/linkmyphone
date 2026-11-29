@@ -1,0 +1,184 @@
+package clipboard
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"image"
+	"image/color"
+	"image/png"
+	"testing"
+	"time"
+
+	clipclient "github.com/YMGPwcca/linkmyphone/clipboard"
+	"github.com/YMGPwcca/linkmyphone/protocol/app"
+	"github.com/YMGPwcca/linkmyphone/protocol/dcg"
+	wire "github.com/YMGPwcca/linkmyphone/protocol/notifications"
+	"github.com/YMGPwcca/linkmyphone/protocol/platform"
+	"github.com/YMGPwcca/linkmyphone/transport/relay"
+)
+
+type fakeImageLink struct {
+	recv chan relay.Received
+	sent chan []byte
+}
+
+func (f *fakeImageLink) Send(_ context.Context, _, _ string, _ dcg.TransportMessageType, payload []byte) error {
+	f.sent <- append([]byte(nil), payload...)
+	return nil
+}
+
+func (f *fakeImageLink) Received() <-chan relay.Received { return f.recv }
+
+func testSquarePNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 232, G: 93, B: 4, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func phoneContentFrame(t *testing.T, contentType string, image []byte) []byte {
+	t.Helper()
+	variant := binary.AppendUvarint(nil, 8)
+	variant = binary.AppendUvarint(variant, 18)
+	variant = append(variant, binary.AppendUvarint(nil, 21<<3|2)...)
+	variant = append(variant, binary.AppendUvarint(nil, uint64(len(image)))...)
+	variant = append(variant, image...)
+	entry := binary.AppendUvarint(nil, 1<<3|2)
+	key := []byte("image_bytes")
+	entry = append(entry, binary.AppendUvarint(nil, uint64(len(key)))...)
+	entry = append(entry, key...)
+	entry = append(entry, binary.AppendUvarint(nil, 2<<3|2)...)
+	entry = append(entry, binary.AppendUvarint(nil, uint64(len(variant)))...)
+	entry = append(entry, variant...)
+	body := binary.AppendUvarint(nil, 1<<3|2)
+	body = append(body, binary.AppendUvarint(nil, uint64(len(entry)))...)
+	body = append(body, entry...)
+	kind, err := app.Marshal(app.ValueSet{"contentType": contentType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, kind...)
+	frame, err := platform.MarshalWithHeaderCount(platform.Message{
+		Headers: []platform.Header{{Key: platform.HeaderRoute, Value: wire.RoutePhoneContent}},
+		Payload: body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frame
+}
+
+func TestClassifyPhoneImageKeepsCopyAndDropsNotification(t *testing.T) {
+	raw := testSquarePNG(t)
+	action, content, _, err := classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", raw), "")
+	if err != nil || action != phoneImageApply || !bytes.Equal(content.Image, raw) {
+		t.Fatalf("copy action=%v err=%v len=%d", action, err, len(content.Image))
+	}
+	action, content, _, err = classifyPhoneImage(phoneContentFrame(t, "notifications", raw), "")
+	if action != phoneImageIgnore || len(content.Image) != 0 || err != nil {
+		t.Fatalf("notification action=%v err=%v", action, err)
+	}
+	ok, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{"result": int32(0)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, _, id, err := classifyPhoneImage(ok, "req-1")
+	if err != nil || action != phoneImageReady || id != "req-1" {
+		t.Fatalf("ready action=%v id=%s err=%v", action, id, err)
+	}
+	denied, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{"result": int32(7)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, _, _, err = classifyPhoneImage(denied, "req-1")
+	if err != nil || action != phoneImageRejected {
+		t.Fatalf("rejected action=%v err=%v", action, err)
+	}
+	action, _, _, err = classifyPhoneImage(ok, "other")
+	if err != nil || action != phoneImageIgnore {
+		t.Fatalf("foreign response action=%v err=%v", action, err)
+	}
+}
+
+func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
+	link := &fakeImageLink{recv: make(chan relay.Received, 4), sent: make(chan []byte, 1)}
+	applied := make(chan []byte, 1)
+	skipped := make(chan struct{}, 1)
+	readyCh := make(chan struct{}, 1)
+	failed := make(chan string, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go runPhoneImageChannel(ctx, link, "phone", wire.LocalInfo{
+		DisplayName: "LinkMyPhone", AppVersion: "1", InstallationID: "install", RingName: "Public",
+	}, time.Second, func(_ context.Context, content clipclient.Content) error {
+		applied <- append([]byte(nil), content.Image...)
+		return nil
+	}, func(error) {
+		skipped <- struct{}{}
+	}, func() {
+		readyCh <- struct{}{}
+	}, func(reason string) {
+		failed <- reason
+	})
+
+	var payload []byte
+	select {
+	case payload = <-link.sent:
+	case <-time.After(time.Second):
+		t.Fatal("connect was not sent")
+	}
+	message, err := app.UnmarshalMessage(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, ok := message.Header(platform.HeaderRequestID)
+	if !ok || id == "" {
+		t.Fatal("connect has no request id")
+	}
+	configuration, _ := message.Values["configuration"].(app.ValueSet)
+	if configuration["ContentTransferCopyPaste"] != true {
+		t.Fatal("connect did not ask for phone images")
+	}
+	response, err := app.MarshalMessage(app.NewResponse(id, app.ValueSet{"result": int32(0)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.recv <- relay.Received{Source: "phone", TransportMessageType: dcg.TransportMessageTypeApp, Payload: response}
+	select {
+	case <-readyCh:
+	case reason := <-failed:
+		t.Fatalf("channel failed: %s", reason)
+	case <-time.After(time.Second):
+		t.Fatal("channel did not become ready")
+	}
+
+	raw := testSquarePNG(t)
+	link.recv <- relay.Received{Source: "phone", TransportMessageType: dcg.TransportMessageTypeApp, Payload: phoneContentFrame(t, "notifications", raw)}
+	link.recv <- relay.Received{Source: "phone", TransportMessageType: dcg.TransportMessageTypeApp, Payload: phoneContentFrame(t, "copypaste_metadata", raw)}
+	select {
+	case got := <-applied:
+		if !bytes.Equal(got, raw) {
+			t.Fatal("applied image differs")
+		}
+	case <-skipped:
+		t.Fatal("image was skipped")
+	case <-time.After(time.Second):
+		t.Fatal("image was not applied")
+	}
+	select {
+	case <-skipped:
+		t.Fatal("notification payload was treated as an image")
+	case <-failed:
+		t.Fatal("channel failed after the image")
+	case <-time.After(50 * time.Millisecond):
+	}
+}

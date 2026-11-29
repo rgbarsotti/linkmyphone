@@ -185,6 +185,7 @@ func (m *Module) Start(
 	if deferInitial {
 		instance.initialReady = m.session.ClipboardReady()
 	}
+	go instance.runPhoneImages(runCtx)
 	go instance.run(runCtx, clientErr)
 
 	return instance, nil

@@ -216,6 +216,131 @@ func PeekString(wire []byte, key string) (string, bool, error) {
 	return result, found, nil
 }
 
+// ErrByteArrayLimit is the peeked-array ceiling. Unmarshal keeps its own
+// 4096-byte limit; a clipboard image is allowed up to the caller's max.
+var ErrByteArrayLimit = errors.New("byte array limit")
+
+// PeekBytes reads one top-level UInt8Array without decoding the other values.
+// max is capped at maxWire. The last matching key wins, as in PeekString.
+func PeekBytes(wire []byte, key string, max int) ([]byte, bool, error) {
+	if len(wire) > maxWire {
+		return nil, false, fmt.Errorf("%w: payload too large", ErrMalformed)
+	}
+	if max < 1 || max > maxWire {
+		max = maxWire
+	}
+	var result []byte
+	found := false
+	for off, entries := 0, 0; off < len(wire); entries++ {
+		if entries >= maxEntries {
+			return nil, false, fmt.Errorf("%w: too many entries", ErrMalformed)
+		}
+		tag, n, err := readVarint(wire, off)
+		if err != nil {
+			return nil, false, err
+		}
+		off += n
+		field, wt := int(tag>>3), int(tag&7)
+		if field == 0 {
+			return nil, false, fmt.Errorf("%w: field zero", ErrMalformed)
+		}
+		if field != 1 {
+			skip, err := skipWire(wire, off, wt)
+			if err != nil {
+				return nil, false, err
+			}
+			off += skip
+			continue
+		}
+		if wt != 2 {
+			return nil, false, fmt.Errorf("%w: map entry wire type", ErrMalformed)
+		}
+		entry, used, err := readBytes(wire, off)
+		if err != nil {
+			return nil, false, err
+		}
+		off += used
+		name, encoded, err := splitEntry(entry)
+		if err != nil {
+			return nil, false, err
+		}
+		if string(name) != key {
+			continue
+		}
+		raw, ok, err := peekUInt8Array(encoded, max)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			result, found = nil, false
+			continue
+		}
+		result, found = raw, true
+	}
+	return result, found, nil
+}
+
+// peekUInt8Array reads a PBVariant only when its type is UInt8Array. Field 1
+// is the type. Field 21 is the raw bytes. The 4096-byte Unmarshal ceiling
+// does not apply; max does.
+func peekUInt8Array(wire []byte, max int) ([]byte, bool, error) {
+	var typ uint64
+	var raw []byte
+	gotType := false
+	gotRaw := false
+	for off := 0; off < len(wire); {
+		tag, n, err := readVarint(wire, off)
+		if err != nil {
+			return nil, false, err
+		}
+		off += n
+		field, wt := int(tag>>3), int(tag&7)
+		if field == 0 {
+			return nil, false, fmt.Errorf("%w: field zero", ErrMalformed)
+		}
+		switch field {
+		case 1:
+			if wt != 0 {
+				return nil, false, fmt.Errorf("%w: type wire", ErrMalformed)
+			}
+			v, used, err := readVarint(wire, off)
+			if err != nil {
+				return nil, false, err
+			}
+			off += used
+			typ, gotType = v, true
+		case 21:
+			if wt != 2 {
+				return nil, false, fmt.Errorf("%w: bytes wire", ErrMalformed)
+			}
+			nlen, k, err := readVarint(wire, off)
+			if err != nil {
+				return nil, false, err
+			}
+			if nlen > uint64(max) || k > len(wire)-off || nlen > uint64(len(wire)-off-k) {
+				return nil, false, fmt.Errorf("%w: %w", ErrMalformed, ErrByteArrayLimit)
+			}
+			start := off + k
+			raw = append([]byte(nil), wire[start:start+int(nlen)]...)
+			off = start + int(nlen)
+			gotRaw = true
+		default:
+			skip, err := skipWire(wire, off, wt)
+			if err != nil {
+				return nil, false, err
+			}
+			off += skip
+		}
+	}
+	if !gotType || typ != tUInt8Array {
+		return nil, false, nil
+	}
+	if !gotRaw {
+		raw = []byte{}
+	}
+	return raw, true, nil
+}
+
 func unmarshalSet(wire []byte, depth int) (ValueSet, error) {
 	if depth > maxDepth || len(wire) > maxWire {
 		return nil, fmt.Errorf("%w: depth or size limit", ErrMalformed)

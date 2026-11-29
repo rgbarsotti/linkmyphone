@@ -175,6 +175,37 @@ func TestPeekStringSkipsForeignImageAndUsesLastContentType(t *testing.T) {
 	}
 }
 
+func TestPeekBytesReadsImageAboveArrayLimit(t *testing.T) {
+	image := make([]byte, maxArray+1)
+	for i := range image {
+		image[i] = byte(i)
+	}
+	foreign := variantWithField(tUInt8Array, appendBytesField(nil, 21, image))
+	payload := appMapEntry("image_bytes", foreign)
+	kind, err := Marshal(ValueSet{"contentType": "copypaste_metadata"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload = append(payload, kind...)
+	if _, err := Unmarshal(payload); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("full decode accepted oversized binary field: %v", err)
+	}
+	got, found, err := PeekBytes(payload, "image_bytes", maxWire)
+	if err != nil || !found {
+		t.Fatalf("peek bytes found=%t error=%v", found, err)
+	}
+	if len(got) != len(image) || got[0] != image[0] || got[len(got)-1] != image[len(image)-1] {
+		t.Fatalf("peek bytes len=%d", len(got))
+	}
+	if _, _, err := PeekBytes(payload, "image_bytes", maxArray); !errors.Is(err, ErrByteArrayLimit) {
+		t.Fatalf("ceiling accepted oversized array: %v", err)
+	}
+	text, found, err := PeekString(payload, "contentType")
+	if err != nil || !found || text != "copypaste_metadata" {
+		t.Fatalf("content type=%q found=%t error=%v", text, found, err)
+	}
+}
+
 func FuzzUnmarshalBounded(f *testing.F) {
 	f.Add([]byte(nil))
 	f.Add([]byte{0x0a, 0x00})
