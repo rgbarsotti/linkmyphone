@@ -217,8 +217,13 @@ func retryAfter(err error, now time.Time) time.Duration {
 
 // Do not log HTTP bodies, bearer tokens, account payloads or OAuth descriptions.
 func retryReason(err error) string {
-	if err != nil && strings.Contains(err.Error(), "target peer not answering") {
-		return "phone not answering"
+	if err != nil {
+		text := err.Error()
+		// The wake wait ends as "context deadline exceeded". That text can
+		// sit beside a response body, so the journal keeps a fixed phrase.
+		if strings.Contains(text, "target peer not answering") || strings.Contains(text, "wait for peer presence") {
+			return "phone not answering"
+		}
 	}
 	var oauth *msa.OAuthError
 	if errors.As(err, &oauth) {

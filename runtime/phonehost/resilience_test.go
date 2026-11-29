@@ -134,6 +134,8 @@ func TestRetryReasonClassifiesRelayFailureWithoutTheBody(t *testing.T) {
 		{"signalr: unexpected text message after handshake", "unexpected text frame"},
 		{"dcg: reassembled message too large", "reassembly too large"},
 		{"relay read loop exited", "relay closed"},
+		{"phonehost: peer presence: bootstrap: wait for peer presence: context deadline exceeded", "phone not answering"},
+		{"bootstrap: wait for peer presence: context deadline exceeded: token-secreto", "phone not answering"},
 		{"malformed app values: byte array limit", "payload too large"},
 		{"region west: secret-body should stay out", "session interrupted or cloud unavailable"},
 	}

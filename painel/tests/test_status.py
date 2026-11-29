@@ -88,6 +88,19 @@ class StatusTests(unittest.TestCase):
         ])
         self.assertEqual(status.status_payload(journal, True, now)["session"], "silent")
 
+    def test_one_wake_miss_keeps_ready(self):
+        now = datetime.fromisoformat("2026-11-29T12:32:00-03:00")
+        journal = "\n".join([
+            "2026-11-29T12:31:00-03:00 host app[1]: PLATFORM session ready",
+            "2026-11-29T12:31:40-03:00 host app[1]: session recovering (reason=phone not answering, retry_in=30s)",
+        ])
+        self.assertEqual(status.status_payload(journal, True, now)["session"], "ready")
+
+    def test_wake_without_the_phone_is_no_answer(self):
+        now = datetime.fromisoformat("2026-11-29T12:32:00-03:00")
+        journal = "2026-11-29T12:28:33-03:00 host app[1]: session recovering (reason=phone not answering, retry_in=30s)"
+        self.assertEqual(status.status_payload(journal, True, now)["session"], "silent")
+
     def test_recovering_after_silence_stays_recovering(self):
         now = datetime.fromisoformat("2026-11-27T18:32:00-03:00")
         journal = "\n".join([

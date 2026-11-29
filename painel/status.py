@@ -57,7 +57,7 @@ def _time_from_line(line):
 
 def _kind_from_line(line):
     # "peer not answering" tem de vir antes de "peer answered".
-    if "peer not answering" in line:
+    if "phone not answering" in line or "peer not answering" in line:
         return "silent"
     if "peer answered" in line or "PLATFORM session ready" in line:
         return "ready"
