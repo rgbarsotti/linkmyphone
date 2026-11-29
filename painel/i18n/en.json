@@ -1,0 +1,16 @@
+{
+  "title": "PHONE",
+  "on": "On",
+  "off": "Off",
+  "turnOn": "Turn phone copy on",
+  "turnOff": "Turn phone copy off",
+  "phoneReady": "Ready",
+  "phoneOnline": "Opening",
+  "phoneRecovering": "Reconnecting",
+  "phoneSilent": "No answer",
+  "phoneDown": "No session",
+  "noPhone": "No phone on this account",
+  "startup": "Starts when you sign in to Linux.",
+  "link": "The dot goes out when the phone stops answering.",
+  "working": "Applying…"
+}

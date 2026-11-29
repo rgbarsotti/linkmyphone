@@ -6,4 +6,4 @@ Copyright (c) 2026 Nguyễn Tuấn Nghĩa (YMGPwcca). A licença MIT está no ar
 
 Os commits acima desse ponto são nossos, em cima do código original. O serviço deixa de desistir quando o celular responde que o aplicativo está desligado, o registro guarda só o código da resposta, e a pergunta de presença não derruba a sessão.
 
-O ícone da barra, para quem usa Omarchy, está em [painel-celular-omarchy](https://github.com/rgbarsotti/painel-celular-omarchy). O que vier depois no programa entra aqui, por cima desta base, sem apagar o aviso de autoria.
+O ícone da barra está nesta pasta, em `painel/`. Instala com `bash painel/install.sh`. O que vier depois no programa entra aqui, por cima desta base, sem apagar o aviso de autoria.

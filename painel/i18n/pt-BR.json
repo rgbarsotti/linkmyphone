@@ -1,0 +1,16 @@
+{
+  "title": "CELULAR",
+  "on": "Ligado",
+  "off": "Desligado",
+  "turnOn": "Ligar a cópia com o celular",
+  "turnOff": "Desligar a cópia com o celular",
+  "phoneReady": "Pronta",
+  "phoneOnline": "Abrindo",
+  "phoneRecovering": "Reconectando",
+  "phoneSilent": "Sem resposta",
+  "phoneDown": "Sem sessão",
+  "noPhone": "Nenhum celular nesta conta",
+  "startup": "Sobe sozinho quando você entra no Linux.",
+  "link": "O ponto apaga quando o celular para de responder.",
+  "working": "Aplicando…"
+}

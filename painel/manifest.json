@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "local.telefone",
+  "name": "Celular",
+  "version": "1.0.0",
+  "author": "local",
+  "description": "Liga e desliga a cópia com o celular.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Celular",
+    "description": "Estado da cópia com o celular",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
