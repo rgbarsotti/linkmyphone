@@ -320,6 +320,20 @@ func (c *Client) GetContent(ctx context.Context, correlationID string) (Content,
 	return contentFromResponse(resp)
 }
 
+// PullCurrentImage asks the phone for its current clipboard and returns only
+// an image. Text is discarded here so a one-shot pull cannot publish a
+// password or a banking code into the local clipboard.
+func (c *Client) PullCurrentImage(ctx context.Context) (Content, error) {
+	content, err := c.GetContent(ctx, "")
+	if err != nil {
+		return Content{}, err
+	}
+	if content.Type != proto.ItemImage || len(content.Image) == 0 {
+		return Content{}, ErrUnsupportedContent
+	}
+	return content, nil
+}
+
 func (c *Client) publishLocalContent(
 	ctx context.Context,
 	content Content,

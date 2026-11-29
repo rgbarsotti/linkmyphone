@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	clipclient "github.com/YMGPwcca/linkmyphone/clipboard"
 	"github.com/YMGPwcca/linkmyphone/protocol/app"
+	clipproto "github.com/YMGPwcca/linkmyphone/protocol/clipboard"
 	"github.com/YMGPwcca/linkmyphone/protocol/dcg"
 	wire "github.com/YMGPwcca/linkmyphone/protocol/notifications"
 	"github.com/YMGPwcca/linkmyphone/protocol/platform"
@@ -52,16 +54,56 @@ func (i *instance) runPhoneImages(ctx context.Context) {
 	if i.session == nil {
 		return
 	}
-	endpoint, err := i.session.Subscribe(
-		i.moduleID+".copypaste",
-		matcherForPhoneImages(i.session.Target.ID),
-		phonehost.DefaultSubscriptionQueue,
-	)
-	if err != nil {
+	go i.pullPhoneImageOnce(ctx)
+	delay := phoneImageRetryStart
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		endpoint, err := i.session.Subscribe(
+			i.moduleID+".copypaste",
+			matcherForPhoneImages(i.session.Target.ID),
+			phonehost.DefaultSubscriptionQueue,
+		)
+		if err != nil {
+			i.noteImage("phone image channel unavailable", "unavailable")
+			if !waitImage(ctx, delay) {
+				return
+			}
+			delay = nextImageDelay(delay)
+			continue
+		}
+		info := i.phoneImageInfo()
+		timeout := i.requestTimeout
+		if timeout <= 0 {
+			timeout = 10 * time.Second
+		}
+		runPhoneImageChannel(ctx, endpoint, i.session.Target.ID, info, timeout, func(ctx context.Context, content clipclient.Content) error {
+			return i.applyPhoneImage(ctx, content)
+		}, func(err error) {
+			i.reportImageSkip(err)
+		}, func() {
+			_, state := i.session.ClipboardState()
+			i.session.MarkClipboardConnected(state)
+			i.noteImage("phone image channel ready", "")
+		}, func(reason string) {
+			i.noteImage("phone image channel unavailable", reason)
+		}, func(kind string) {
+			i.noteImageKind("phone content ignored", kind)
+		})
+		endpoint.Close()
+		if ctx.Err() != nil {
+			return
+		}
 		i.noteImage("phone image channel unavailable", "unavailable")
-		return
+		if !waitImage(ctx, delay) {
+			return
+		}
+		delay = nextImageDelay(delay)
 	}
-	defer endpoint.Close()
+}
+
+func (i *instance) phoneImageInfo() wire.LocalInfo {
 	info := wire.LocalInfo{
 		DisplayName:      "LinkMyPhone",
 		AppVersion:       i.session.AppVersion,
@@ -75,21 +117,43 @@ func (i *instance) runPhoneImages(ctx context.Context) {
 	if info.RingName == "" {
 		info.RingName = phonehost.DefaultRingName
 	}
-	timeout := i.requestTimeout
-	if timeout <= 0 {
-		timeout = 10 * time.Second
+	return info
+}
+
+func (i *instance) pullPhoneImageOnce(ctx context.Context) {
+	if i.client == nil {
+		return
 	}
-	runPhoneImageChannel(ctx, endpoint, i.session.Target.ID, info, timeout, func(ctx context.Context, content clipclient.Content) error {
-		return i.applyPhoneImage(ctx, content)
-	}, func(err error) {
-		i.reportImageSkip(err)
-	}, func() {
-		_, state := i.session.ClipboardState()
-		i.session.MarkClipboardConnected(state)
-		i.noteImage("phone image channel ready", "")
-	}, func(reason string) {
-		i.noteImage("phone image channel unavailable", reason)
-	})
+	for attempt := 0; attempt < 2; attempt++ {
+		delay := 2 * time.Second
+		if attempt == 1 {
+			delay = 8 * time.Second
+		}
+		if !waitImage(ctx, delay) {
+			return
+		}
+		content, err := i.client.PullCurrentImage(ctx)
+		var local clipclient.Content
+		haveLocal := false
+		if i.local != nil {
+			if current, readErr := i.local.ReadContent(ctx); readErr == nil {
+				local = current
+				haveLocal = true
+			}
+		}
+		decision := decideImagePull(content, err, local, haveLocal)
+		if decision.retry && attempt == 0 {
+			continue
+		}
+		if decision.apply {
+			if applyErr := i.applyPhoneImage(ctx, content); applyErr != nil {
+				i.reportImageSkip(applyErr)
+			}
+			return
+		}
+		i.noteImage(decision.message, decision.reason)
+		return
+	}
 }
 
 func (i *instance) applyPhoneImage(ctx context.Context, content clipclient.Content) error {
@@ -148,6 +212,47 @@ func (i *instance) noteImage(message, reason string) {
 	kernel.Report(i.reporter, kernel.Event{ModuleID: i.moduleID, Level: level, Message: message, Fields: fields})
 }
 
+var phoneContentKindToken = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
+func (i *instance) noteImageKind(message, kind string) {
+	if !phoneContentKindToken.MatchString(kind) {
+		kind = "other"
+	}
+	kernel.Report(i.reporter, kernel.Event{
+		ModuleID: i.moduleID,
+		Level:    "info",
+		Message:  message,
+		Fields:   map[string]string{"kind": kind},
+	})
+}
+
+func phoneContentKind(payload []byte) string {
+	envelope, err := app.UnmarshalEnvelope(payload)
+	if err != nil {
+		return ""
+	}
+	route, _ := envelope.Header(platform.HeaderRoute)
+	if route != wire.RoutePhoneContent {
+		return ""
+	}
+	kind, found, err := app.PeekString(envelope.Payload, "contentType")
+	if err != nil || !found || !phoneContentKindToken.MatchString(kind) {
+		return "other"
+	}
+	return kind
+}
+
+func waitImage(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func runPhoneImageChannel(
 	ctx context.Context,
 	link imageTransport,
@@ -158,6 +263,7 @@ func runPhoneImageChannel(
 	skip func(error),
 	ready func(),
 	unavailable func(string),
+	notice func(string),
 ) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -224,9 +330,41 @@ func runPhoneImageChannel(
 				unavailable("rejected")
 				resetTimer(arm, delay)
 				delay = nextImageDelay(delay)
+			case phoneImageIgnore:
+				if notice != nil {
+					if kind := phoneContentKind(message.Payload); kind != "" {
+						notice(kind)
+					}
+				}
 			}
 		}
 	}
+}
+
+type imagePullDecision struct {
+	apply   bool
+	retry   bool
+	message string
+	reason  string
+}
+
+func decideImagePull(content clipclient.Content, pullErr error, local clipclient.Content, haveLocal bool) imagePullDecision {
+	if pullErr != nil {
+		if errors.Is(pullErr, clipclient.ErrUnsupportedContent) || errors.Is(pullErr, clipclient.ErrContentUnavailable) {
+			return imagePullDecision{message: "phone image pull empty"}
+		}
+		if errors.Is(pullErr, context.DeadlineExceeded) || errors.Is(pullErr, context.Canceled) {
+			return imagePullDecision{retry: true, message: "phone image pull unavailable", reason: "timeout"}
+		}
+		return imagePullDecision{retry: true, message: "phone image pull unavailable", reason: "unavailable"}
+	}
+	if content.Type != clipproto.ItemImage || len(content.Image) == 0 {
+		return imagePullDecision{message: "phone image pull empty"}
+	}
+	if haveLocal && local.Equal(content) {
+		return imagePullDecision{message: "phone image pull matched local"}
+	}
+	return imagePullDecision{apply: true}
 }
 
 func sendImageConnect(ctx context.Context, link imageTransport, target string, info wire.LocalInfo, timeout time.Duration) (string, error) {

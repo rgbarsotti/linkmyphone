@@ -13,6 +13,7 @@ import (
 
 	clipclient "github.com/YMGPwcca/linkmyphone/clipboard"
 	"github.com/YMGPwcca/linkmyphone/protocol/app"
+	clipproto "github.com/YMGPwcca/linkmyphone/protocol/clipboard"
 	"github.com/YMGPwcca/linkmyphone/protocol/dcg"
 	wire "github.com/YMGPwcca/linkmyphone/protocol/notifications"
 	"github.com/YMGPwcca/linkmyphone/protocol/platform"
@@ -120,6 +121,7 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 	skipped := make(chan struct{}, 1)
 	readyCh := make(chan struct{}, 1)
 	failed := make(chan string, 2)
+	noticed := make(chan string, 2)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go runPhoneImageChannel(ctx, link, "phone", wire.LocalInfo{
@@ -133,6 +135,8 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 		readyCh <- struct{}{}
 	}, func(reason string) {
 		failed <- reason
+	}, func(kind string) {
+		noticed <- kind
 	})
 
 	var payload []byte
@@ -184,6 +188,50 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 		t.Fatal("notification payload was treated as an image")
 	case <-failed:
 		t.Fatal("channel failed after the image")
-	case <-time.After(50 * time.Millisecond):
+	case kind := <-noticed:
+		if kind != "notifications" {
+			t.Fatalf("ignored kind %s", kind)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("notification kind was not recorded")
+	}
+}
+
+func TestDecideImagePullKeepsTextOffTheClipboard(t *testing.T) {
+	image := clipclient.Content{Type: clipproto.ItemImage, Image: []byte{1, 2, 3}}
+	text := clipclient.Content{Type: clipproto.ItemTextPlain, Text: "segredo"}
+	same := decideImagePull(image, nil, image, true)
+	if same.apply || same.message != "phone image pull matched local" {
+		t.Fatalf("same image: %+v", same)
+	}
+	fresh := decideImagePull(image, nil, text, true)
+	if !fresh.apply {
+		t.Fatalf("new image: %+v", fresh)
+	}
+	empty := decideImagePull(text, clipclient.ErrUnsupportedContent, image, true)
+	if empty.apply || empty.message != "phone image pull empty" {
+		t.Fatalf("text: %+v", empty)
+	}
+	if empty.message == "segredo" || fresh.message == "segredo" {
+		t.Fatal("text leaked into the decision")
+	}
+}
+
+func TestPhoneImageChannelStopsWhenClosed(t *testing.T) {
+	link := &fakeImageLink{recv: make(chan relay.Received), sent: make(chan []byte, 1)}
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		runPhoneImageChannel(ctx, link, "phone", wire.LocalInfo{ClipboardEnabled: true}, time.Second,
+			func(context.Context, clipclient.Content) error { return nil },
+			func(error) {}, func() {}, func(string) {}, func(string) {})
+		close(done)
+	}()
+	close(link.recv)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("closed channel did not stop the listener")
 	}
 }
