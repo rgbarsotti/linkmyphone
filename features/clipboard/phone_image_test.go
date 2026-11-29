@@ -81,15 +81,15 @@ func phoneContentFrame(t *testing.T, contentType string, image []byte) []byte {
 
 func TestClassifyPhoneImageKeepsCopyAndDropsNotification(t *testing.T) {
 	raw := testSquarePNG(t)
-	action, content, _, err := classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", raw), "")
+	action, content, _, _, err := classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", raw), "")
 	if err != nil || action != phoneImageApply || !bytes.Equal(content.Image, raw) {
 		t.Fatalf("copy action=%v err=%v len=%d", action, err, len(content.Image))
 	}
-	action, content, _, err = classifyPhoneImage(phoneContentFrame(t, "notifications", raw), "")
+	action, content, _, _, err = classifyPhoneImage(phoneContentFrame(t, "notifications", raw), "")
 	if action != phoneImageIgnore || len(content.Image) != 0 || err != nil {
 		t.Fatalf("notification action=%v err=%v", action, err)
 	}
-	action, _, _, err = classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", nil), "")
+	action, _, _, _, err = classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", nil), "")
 	if action != phoneImageSkip || !errors.Is(err, clipclient.ErrContentUnavailable) {
 		t.Fatalf("empty copy action=%v err=%v", action, err)
 	}
@@ -97,19 +97,19 @@ func TestClassifyPhoneImageKeepsCopyAndDropsNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	action, _, id, err := classifyPhoneImage(ok, "req-1")
-	if err != nil || action != phoneImageReady || id != "req-1" {
-		t.Fatalf("ready action=%v id=%s err=%v", action, id, err)
+	action, _, id, permission, err := classifyPhoneImage(ok, "req-1")
+	if err != nil || action != phoneImageReady || id != "req-1" || permission != "absent" {
+		t.Fatalf("ready action=%v id=%s permission=%s err=%v", action, id, permission, err)
 	}
 	denied, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{"result": int32(7)}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	action, _, _, err = classifyPhoneImage(denied, "req-1")
+	action, _, _, _, err = classifyPhoneImage(denied, "req-1")
 	if err != nil || action != phoneImageRejected {
 		t.Fatalf("rejected action=%v err=%v", action, err)
 	}
-	action, _, _, err = classifyPhoneImage(ok, "other")
+	action, _, _, _, err = classifyPhoneImage(ok, "other")
 	if err != nil || action != phoneImageIgnore {
 		t.Fatalf("foreign response action=%v err=%v", action, err)
 	}
@@ -119,7 +119,7 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 	link := &fakeImageLink{recv: make(chan relay.Received, 4), sent: make(chan []byte, 1)}
 	applied := make(chan []byte, 1)
 	skipped := make(chan struct{}, 1)
-	readyCh := make(chan struct{}, 1)
+	readyCh := make(chan string, 1)
 	failed := make(chan string, 2)
 	noticed := make(chan string, 2)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,8 +131,8 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 		return nil
 	}, func(error) {
 		skipped <- struct{}{}
-	}, func() {
-		readyCh <- struct{}{}
+	}, func(permission string) {
+		readyCh <- permission
 	}, func(reason string) {
 		failed <- reason
 	}, func(kind string) {
@@ -163,7 +163,10 @@ func TestPhoneImageChannelAppliesCopyAndIgnoresNotification(t *testing.T) {
 	}
 	link.recv <- relay.Received{Source: "phone", TransportMessageType: dcg.TransportMessageTypeApp, Payload: response}
 	select {
-	case <-readyCh:
+	case permission := <-readyCh:
+		if permission != "absent" {
+			t.Fatalf("permission %s", permission)
+		}
 	case reason := <-failed:
 		t.Fatalf("channel failed: %s", reason)
 	case <-time.After(time.Second):
@@ -225,7 +228,7 @@ func TestPhoneImageChannelStopsWhenClosed(t *testing.T) {
 	go func() {
 		runPhoneImageChannel(ctx, link, "phone", wire.LocalInfo{ClipboardEnabled: true}, time.Second,
 			func(context.Context, clipclient.Content) error { return nil },
-			func(error) {}, func() {}, func(string) {}, func(string) {})
+			func(error) {}, func(string) {}, func(string) {}, func(string) {})
 		close(done)
 	}()
 	close(link.recv)
@@ -233,5 +236,42 @@ func TestPhoneImageChannelStopsWhenClosed(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("closed channel did not stop the listener")
+	}
+}
+
+func TestImagePermissionIsOnlyYesNoOrAbsent(t *testing.T) {
+	yes, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{
+		"result":       int32(0),
+		"permissions":  app.ValueSet{"notifications": true, "note": "segredo"},
+		"capabilities": app.ValueSet{"notifications": int32(2)},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, _, _, permission, err := classifyPhoneImage(yes, "req-1")
+	if err != nil || action != phoneImageReady || permission != "yes" {
+		t.Fatalf("yes action=%v permission=%s err=%v", action, permission, err)
+	}
+	no, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{
+		"result":      int32(0),
+		"permissions": app.ValueSet{"notifications": false},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, permission, err = classifyPhoneImage(no, "req-1")
+	if err != nil || permission != "no" {
+		t.Fatalf("no permission=%s err=%v", permission, err)
+	}
+	text, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{
+		"result":      int32(0),
+		"permissions": app.ValueSet{"notifications": "segredo"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, permission, err = classifyPhoneImage(text, "req-1")
+	if err != nil || permission != "absent" || permission == "segredo" {
+		t.Fatalf("text permission=%s err=%v", permission, err)
 	}
 }

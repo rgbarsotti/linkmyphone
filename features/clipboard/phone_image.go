@@ -82,10 +82,10 @@ func (i *instance) runPhoneImages(ctx context.Context) {
 			return i.applyPhoneImage(ctx, content)
 		}, func(err error) {
 			i.reportImageSkip(err)
-		}, func() {
+		}, func(permission string) {
 			_, state := i.session.ClipboardState()
 			i.session.MarkClipboardConnected(state)
-			i.noteImage("phone image channel ready", "")
+			i.noteImagePermission(permission)
 		}, func(reason string) {
 			i.noteImage("phone image channel unavailable", reason)
 		}, func(kind string) {
@@ -214,6 +214,35 @@ func (i *instance) noteImage(message, reason string) {
 
 var phoneContentKindToken = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
 
+func (i *instance) noteImagePermission(word string) {
+	switch word {
+	case "yes", "no", "absent":
+	default:
+		word = "absent"
+	}
+	kernel.Report(i.reporter, kernel.Event{
+		ModuleID: i.moduleID,
+		Level:    "info",
+		Message:  "phone image channel ready",
+		Fields:   map[string]string{"permission": word},
+	})
+}
+
+func imagePermission(values app.ValueSet) string {
+	perms, ok := values["permissions"].(app.ValueSet)
+	if !ok {
+		return "absent"
+	}
+	flag, ok := perms["notifications"].(bool)
+	if !ok {
+		return "absent"
+	}
+	if flag {
+		return "yes"
+	}
+	return "no"
+}
+
 func (i *instance) noteImageKind(message, kind string) {
 	if !phoneContentKindToken.MatchString(kind) {
 		kind = "other"
@@ -261,7 +290,7 @@ func runPhoneImageChannel(
 	timeout time.Duration,
 	apply func(context.Context, clipclient.Content) error,
 	skip func(error),
-	ready func(),
+	ready func(string),
 	unavailable func(string),
 	notice func(string),
 ) {
@@ -304,7 +333,7 @@ func runPhoneImageChannel(
 			if !ok {
 				return
 			}
-			action, content, id, err := classifyPhoneImage(message.Payload, pending)
+			action, content, id, permission, err := classifyPhoneImage(message.Payload, pending)
 			switch action {
 			case phoneImageApply:
 				if applyErr := apply(ctx, content); applyErr != nil {
@@ -320,7 +349,7 @@ func runPhoneImageChannel(
 				connected = true
 				delay = phoneImageRetryStart
 				stopTimer(arm)
-				ready()
+				ready(permission)
 			case phoneImageRejected:
 				if id != pending {
 					continue
@@ -389,42 +418,42 @@ func sendImageConnect(ctx context.Context, link imageTransport, target string, i
 	return id, nil
 }
 
-func classifyPhoneImage(payload []byte, pending string) (phoneImageAction, clipclient.Content, string, error) {
+func classifyPhoneImage(payload []byte, pending string) (phoneImageAction, clipclient.Content, string, string, error) {
 	envelope, err := app.UnmarshalEnvelope(payload)
 	if err != nil {
-		return phoneImageIgnore, clipclient.Content{}, "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", nil
 	}
 	route, _ := envelope.Header(platform.HeaderRoute)
 	switch route {
 	case platform.RouteInternalResponse:
 		id, _ := envelope.Header(platform.HeaderOriginalRequestID)
 		if pending == "" || id != pending {
-			return phoneImageIgnore, clipclient.Content{}, "", nil
+			return phoneImageIgnore, clipclient.Content{}, "", "", nil
 		}
 		values, err := app.Unmarshal(envelope.Payload)
 		if err != nil {
-			return phoneImageRejected, clipclient.Content{}, id, nil
+			return phoneImageRejected, clipclient.Content{}, id, "", nil
 		}
 		status, ok := values["result"].(int32)
 		if !ok || status != 0 {
-			return phoneImageRejected, clipclient.Content{}, id, nil
+			return phoneImageRejected, clipclient.Content{}, id, "", nil
 		}
-		return phoneImageReady, clipclient.Content{}, id, nil
+		return phoneImageReady, clipclient.Content{}, id, imagePermission(values), nil
 	case wire.RoutePhoneContent:
 		content, err := clipclient.ContentFromCopyPaste(envelope.Payload)
 		if err == nil {
-			return phoneImageApply, content, "", nil
+			return phoneImageApply, content, "", "", nil
 		}
 		if errors.Is(err, clipclient.ErrContentTooLarge) || errors.Is(err, clipclient.ErrUnsupportedContent) {
-			return phoneImageSkip, clipclient.Content{}, "", err
+			return phoneImageSkip, clipclient.Content{}, "", "", err
 		}
 		kind, found, peekErr := app.PeekString(envelope.Payload, "contentType")
 		if peekErr == nil && found && kind == "copypaste_metadata" {
-			return phoneImageSkip, clipclient.Content{}, "", clipclient.ErrContentUnavailable
+			return phoneImageSkip, clipclient.Content{}, "", "", clipclient.ErrContentUnavailable
 		}
-		return phoneImageIgnore, clipclient.Content{}, "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", nil
 	default:
-		return phoneImageIgnore, clipclient.Content{}, "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", nil
 	}
 }
 
