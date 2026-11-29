@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -86,6 +87,10 @@ func TestClassifyPhoneImageKeepsCopyAndDropsNotification(t *testing.T) {
 	action, content, _, err = classifyPhoneImage(phoneContentFrame(t, "notifications", raw), "")
 	if action != phoneImageIgnore || len(content.Image) != 0 || err != nil {
 		t.Fatalf("notification action=%v err=%v", action, err)
+	}
+	action, _, _, err = classifyPhoneImage(phoneContentFrame(t, "copypaste_metadata", nil), "")
+	if action != phoneImageSkip || !errors.Is(err, clipclient.ErrContentUnavailable) {
+		t.Fatalf("empty copy action=%v err=%v", action, err)
 	}
 	ok, err := app.MarshalMessage(app.NewResponse("req-1", app.ValueSet{"result": int32(0)}))
 	if err != nil {

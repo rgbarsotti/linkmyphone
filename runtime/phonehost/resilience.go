@@ -239,7 +239,30 @@ func retryReason(err error) string {
 		}
 		return fmt.Sprintf("DCG service HTTP %d", service.StatusCode)
 	}
-	return "session interrupted or cloud unavailable"
+	return classifyRelayFailure(err)
+}
+
+// classifyRelayFailure keeps a fixed class. The raw relay error can carry
+// a response body, so it never reaches the journal.
+func classifyRelayFailure(err error) string {
+	if err == nil {
+		return "session interrupted or cloud unavailable"
+	}
+	text := err.Error()
+	switch {
+	case strings.Contains(text, "websocket: message too large"):
+		return "frame too large"
+	case strings.Contains(text, "unexpected text message"):
+		return "unexpected text frame"
+	case strings.Contains(text, "reassembled message too large"):
+		return "reassembly too large"
+	case strings.Contains(text, "relay read loop exited"):
+		return "relay closed"
+	case strings.Contains(text, "byte array limit"), strings.Contains(text, "payload too large"), strings.Contains(text, "array too large"):
+		return "payload too large"
+	default:
+		return "session interrupted or cloud unavailable"
+	}
 }
 
 // dcgErrorCode keeps only a short machine code from a service body.

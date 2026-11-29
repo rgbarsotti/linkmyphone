@@ -280,6 +280,10 @@ func classifyPhoneImage(payload []byte, pending string) (phoneImageAction, clipc
 		if errors.Is(err, clipclient.ErrContentTooLarge) || errors.Is(err, clipclient.ErrUnsupportedContent) {
 			return phoneImageSkip, clipclient.Content{}, "", err
 		}
+		kind, found, peekErr := app.PeekString(envelope.Payload, "contentType")
+		if peekErr == nil && found && kind == "copypaste_metadata" {
+			return phoneImageSkip, clipclient.Content{}, "", clipclient.ErrContentUnavailable
+		}
 		return phoneImageIgnore, clipclient.Content{}, "", nil
 	default:
 		return phoneImageIgnore, clipclient.Content{}, "", nil

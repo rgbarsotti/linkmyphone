@@ -104,6 +104,27 @@ func TestSupervisorServiceForbiddenRetriesWithoutBody(t *testing.T) {
 	}
 }
 
+func TestRetryReasonClassifiesRelayFailureWithoutTheBody(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"websocket: message too large", "frame too large"},
+		{"phonehost: Hub Relay: websocket: message too large", "frame too large"},
+		{"signalr: unexpected text message after handshake", "unexpected text frame"},
+		{"dcg: reassembled message too large", "reassembly too large"},
+		{"relay read loop exited", "relay closed"},
+		{"malformed app values: byte array limit", "payload too large"},
+		{"region west: secret-body should stay out", "session interrupted or cloud unavailable"},
+	}
+	for _, tc := range cases {
+		got := retryReason(errors.New(tc.in))
+		if got != tc.want || strings.Contains(got, "secret") {
+			t.Fatalf("in %q got %q", tc.in, got)
+		}
+	}
+}
+
 func TestRetryReasonKeepsOnlyTheServiceCode(t *testing.T) {
 	err := fmt.Errorf("wrap: %w", &servicedcg.HTTPError{
 		StatusCode: http.StatusForbidden,
