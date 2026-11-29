@@ -7,7 +7,7 @@ The catalog registers clipboard synchronization, a read-only SMS count, and Andr
 | Feature ID | Package | Behavior |
 | --- | --- | --- |
 | `linkmyphone.clipboard` | [`features/clipboard`](clipboard) | Bidirectional text, HTML and image clipboard sync. |
-| `linkmyphone.messages` | [`features/messages`](messages) | One read-only SMS count on the existing session. Off unless the feature record is enabled. It does not send. |
+| `linkmyphone.messages` | [`features/messages`](messages) | One read-only SMS count. It first announces `MessagingSync` on `/connect/v1`, then asks `/chat/v1`. A phone that answers `permissions.messaging` false, or result 7 or 9, is recorded as `permission`. Off unless the feature record is enabled. It does not send. |
 | `linkmyphone.notifications` | [`features/notifications`](notifications) | Phone notification display, dismissal, app actions and replies when supported. |
 
 ## Catalog and module boundaries

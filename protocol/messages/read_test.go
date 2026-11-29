@@ -107,4 +107,81 @@ func TestUnavailableReasonStaysOnTheAllowlist(t *testing.T) {
 	if fields["reason"] != "timeout" {
 		t.Fatalf("reason=%q", fields["reason"])
 	}
+	_, fields = UnavailableLine("permission")
+	if fields["reason"] != "permission" {
+		t.Fatalf("reason=%q", fields["reason"])
+	}
+}
+
+func TestConnectReadAnnouncesSyncAndDoesNotSend(t *testing.T) {
+	values := ConnectRead("corr-1")
+	raw, err := app.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := app.Unmarshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded["contentType"] != "connect" {
+		t.Fatalf("contentType=%v", decoded["contentType"])
+	}
+	if _, ok := decoded["requestType"]; ok || decoded["body"] != nil || decoded["recipients"] != nil {
+		t.Fatal("connect announcement can send")
+	}
+	cfg, _ := decoded["configuration"].(app.ValueSet)
+	if cfg["MessagingSync"] != true || cfg["MessagingSend"] != false || cfg["ContentTransferCopyPaste"] != true {
+		t.Fatalf("configuration=%v", cfg)
+	}
+	seq, _ := decoded["sequenceNumbers"].(app.ValueSet)
+	if seq["sms"] != int64(-1) {
+		t.Fatalf("sequence=%v", seq)
+	}
+}
+
+func TestConnectStopTurnsSyncOff(t *testing.T) {
+	decoded := mustRoundTrip(t, ConnectStop("corr-1"))
+	cfg, _ := decoded["configuration"].(app.ValueSet)
+	if cfg["MessagingSync"] != false || cfg["MessagingSend"] != false || cfg["ContentTransferCopyPaste"] != true {
+		t.Fatalf("configuration=%v", cfg)
+	}
+	if _, ok := decoded["sequenceNumbers"]; ok {
+		t.Fatal("stop announcement asks for ids")
+	}
+}
+
+func TestNeedsPermissionReadsThePhoneFlag(t *testing.T) {
+	denied := app.ValueSet{
+		"result":      int32(0),
+		"permissions": app.ValueSet{"messaging": false},
+		"bodies":      []string{"fixture-text"},
+	}
+	if !NeedsPermission(denied, "") {
+		t.Fatal("permissions.messaging false was ignored")
+	}
+	if NeedsPermission(app.ValueSet{"result": int32(0), "permissions": app.ValueSet{"messaging": true}}, "") {
+		t.Fatal("a granted flag was treated as a refusal")
+	}
+	if !NeedsPermission(app.ValueSet{"result": int32(ResultNeedsPermission)}, "") {
+		t.Fatal("result 7 was ignored")
+	}
+	if !NeedsPermission(app.ValueSet{}, "9") {
+		t.Fatal("header result 9 was ignored")
+	}
+	if NeedsPermission(app.ValueSet{"result": int32(0)}, "") {
+		t.Fatal("a plain success was a refusal")
+	}
+}
+
+func mustRoundTrip(t *testing.T, values app.ValueSet) app.ValueSet {
+	t.Helper()
+	raw, err := app.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := app.Unmarshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decoded
 }

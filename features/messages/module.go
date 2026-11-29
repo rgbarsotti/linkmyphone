@@ -72,6 +72,7 @@ func (m *Module) Start(ctx context.Context, raw json.RawMessage, reporter kernel
 		readOnce(runCtx, endpoint, m.session.Target.ID, cfg.RequestTimeout(), func(message string, fields map[string]string) {
 			kernel.Report(reporter, kernel.Event{ModuleID: m.manifest.ID, Level: "info", Message: message, Fields: fields})
 		})
+		silenceMessaging(endpoint, m.session.Target.ID)
 		<-runCtx.Done()
 	}()
 	return inst, nil
@@ -115,20 +116,12 @@ func readOnce(ctx context.Context, link smsLink, target string, timeout time.Dur
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	id, err := requestID()
+	connectID, err := requestID()
 	if err != nil {
 		report(wire.UnavailableLine("unavailable"))
 		return
 	}
-	payload, err := app.MarshalMessage(app.NewRequest(wire.RouteChat, id, wire.ReadRequest(id)))
-	if err != nil {
-		report(wire.UnavailableLine("unavailable"))
-		return
-	}
-	sendCtx, cancel := context.WithTimeout(ctx, timeout)
-	err = link.Send(sendCtx, target, "", dcg.TransportMessageTypeApp, payload)
-	cancel()
-	if err != nil {
+	if err := sendApp(ctx, link, target, wire.RouteConnect, connectID, wire.ConnectRead(connectID), timeout); err != nil {
 		if ctx.Err() != nil {
 			return
 		}
@@ -137,16 +130,12 @@ func readOnce(ctx context.Context, link smsLink, target string, timeout time.Dur
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	answered := false
+	var syncID string
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			if answered {
-				report(wire.JournalLine(0))
-				return
-			}
 			report(wire.UnavailableLine("timeout"))
 			return
 		case received, ok := <-link.Received():
@@ -157,20 +146,59 @@ func readOnce(ctx context.Context, link smsLink, target string, timeout time.Dur
 				report(wire.UnavailableLine("unavailable"))
 				return
 			}
-			outcome, done := classifyFrame(received.Payload, id)
+			outcome, done := classifyFrame(received.Payload, connectID, syncID)
 			switch outcome {
 			case frameIgnore:
+			case framePermission:
+				report(wire.UnavailableLine("permission"))
+				return
 			case frameRejected:
 				report(wire.UnavailableLine("rejected"))
 				return
-			case frameAnswered:
-				answered = true
 			case frameCount:
 				report(wire.JournalLine(done))
 				return
+			case frameAccepted:
+				if syncID != "" {
+					continue
+				}
+				syncID, err = requestID()
+				if err != nil {
+					report(wire.UnavailableLine("unavailable"))
+					return
+				}
+				if err := sendApp(ctx, link, target, wire.RouteChat, syncID, wire.ReadRequest(syncID), timeout); err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					report(wire.UnavailableLine("unavailable"))
+					return
+				}
 			}
 		}
 	}
+}
+
+func sendApp(ctx context.Context, link smsLink, target, route, id string, values app.ValueSet, timeout time.Duration) error {
+	payload, err := app.MarshalMessage(app.NewRequest(route, id, values))
+	if err != nil {
+		return err
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return link.Send(sendCtx, target, "", dcg.TransportMessageTypeApp, payload)
+}
+
+// silenceMessaging asks the phone to drop the message sync after the one
+// read. Failure is ignored. The clipboard flag stays on.
+func silenceMessaging(link smsLink, target string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	id, err := requestID()
+	if err != nil {
+		return
+	}
+	_ = sendApp(ctx, link, target, wire.RouteConnect, id, wire.ConnectStop(id), 2*time.Second)
 }
 
 type frameKind int
@@ -178,11 +206,12 @@ type frameKind int
 const (
 	frameIgnore frameKind = iota
 	frameRejected
-	frameAnswered
+	frameAccepted
+	framePermission
 	frameCount
 )
 
-func classifyFrame(payload []byte, requestID string) (frameKind, int) {
+func classifyFrame(payload []byte, connectID, syncID string) (frameKind, int) {
 	envelope, err := app.UnmarshalEnvelope(payload)
 	if err != nil {
 		return frameIgnore, 0
@@ -191,7 +220,7 @@ func classifyFrame(payload []byte, requestID string) (frameKind, int) {
 	switch route {
 	case platform.RouteInternalResponse:
 		id, _ := envelope.Header(platform.HeaderOriginalRequestID)
-		if id != requestID {
+		if id != connectID && (syncID == "" || id != syncID) {
 			return frameIgnore, 0
 		}
 	case wire.RouteChat:
@@ -209,13 +238,20 @@ func classifyFrame(payload []byte, requestID string) (frameKind, int) {
 	if n, ok := wire.CountSMS(values); ok {
 		return frameCount, n
 	}
+	headerResult, _ := envelope.Header("result")
+	if wire.NeedsPermission(values, headerResult) {
+		return framePermission, 0
+	}
 	if route == platform.RouteInternalResponse {
-		result, ok := values["result"].(int32)
-		if ok && result != 0 {
-			return frameRejected, 0
+		code, ok := wire.ResultCode(values["result"])
+		if !ok {
+			code, ok = wire.HeaderResult(headerResult)
 		}
-		if ok && result == 0 {
-			return frameAnswered, 0
+		if ok && code == 0 {
+			return frameAccepted, 0
+		}
+		if ok && code != 0 {
+			return frameRejected, 0
 		}
 	}
 	return frameIgnore, 0
