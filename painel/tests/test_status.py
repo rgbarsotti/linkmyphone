@@ -1,6 +1,7 @@
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 
@@ -108,6 +109,21 @@ class StatusTests(unittest.TestCase):
             "2026-11-27T18:31:50-03:00 host app[1]: peer answered",
         ])
         self.assertEqual(status.status_payload(journal, True, now)["session"], "ready")
+
+    def test_sms_switch_defaults_off_and_ignores_the_account_file(self):
+        self.assertFalse(status.status_payload("PLATFORM session ready", True)["sms"])
+        self.assertFalse(status.features_path().endswith("state.json"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "features.json"
+            path.write_text(json.dumps({"features": [
+                {"id": "linkmyphone.messages", "enabled": False},
+            ]}), encoding="utf-8")
+            self.assertFalse(status.sms_enabled(path))
+            path.write_text(json.dumps({"features": [
+                {"id": "linkmyphone.messages", "enabled": True},
+            ]}), encoding="utf-8")
+            self.assertTrue(status.sms_enabled(path))
+            self.assertFalse(status.sms_enabled(pathlib.Path(directory) / "missing.json"))
 
 
 if __name__ == "__main__":

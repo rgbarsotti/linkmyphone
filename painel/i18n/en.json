@@ -12,5 +12,7 @@
   "noPhone": "No phone on this account",
   "startup": "Starts when you sign in to Linux.",
   "link": "The dot goes out when the phone stops answering.",
-  "working": "Applying…"
+  "working": "Applying…",
+  "smsOff": "SMS is off",
+  "smsOn": "SMS is on"
 }

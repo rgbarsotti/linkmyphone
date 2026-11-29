@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "id": "linkmyphone.messages",
+  "version": "0.1.0",
+  "kind": "builtin",
+  "runtime": {"api_version": "1.0"},
+  "capabilities": {"potential": [
+    {"id": "messages.sms.read", "contract_version": "1.0.0"}
+  ]},
+  "dependencies": {"required": [], "optional": []},
+  "permissions": {"requested": ["messages.phone.read", "network.dcg"]},
+  "configuration_schema": "config.schema.json",
+  "metadata": {
+    "display_name": "SMS read",
+    "description": "Read-only SMS count over the existing Phone Link session. Sending and calls are not part of this feature. It stays off until the feature record is enabled.",
+    "diagnostic_label": "linkmyphone.messages"
+  }
+}

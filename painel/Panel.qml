@@ -24,6 +24,7 @@ Panel {
   property bool running: false
   property string phone: ""
   property string session: "down"
+  property bool smsOn: false
   // -1 segue o serviço. 1 e 0 são o que o interruptor pediu, até o serviço concordar.
   property int _desired: -1
   readonly property bool powerOn: _desired === -1 ? running : _desired === 1
@@ -87,6 +88,7 @@ Panel {
     var next = String(parsed.session || "down")
     if (next !== "ready" && next !== "online" && next !== "recovering" && next !== "silent") next = "down"
     session = next
+    smsOn = parsed.sms === true
     if ((_desired === 1 && running) || (_desired === 0 && !running)) {
       _desired = -1
       powerDeadline.stop()
@@ -222,6 +224,16 @@ Panel {
           width: parent.width
           textFormat: Text.PlainText
           text: strings.t("link")
+          color: Qt.darker(root.foreground, 1.45)
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
+
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          text: root.smsOn ? strings.t("smsOn") : strings.t("smsOff")
           color: Qt.darker(root.foreground, 1.45)
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall

@@ -104,6 +104,26 @@ func TestSupervisorServiceForbiddenRetriesWithoutBody(t *testing.T) {
 	}
 }
 
+func TestRelayDropClassFailsWhenTheCorrectionIsOff(t *testing.T) {
+	// The generic class is what the journal stored before the mapping existed.
+	// Removing the mapping makes every case below fail this test.
+	const generic = "session interrupted or cloud unavailable"
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"websocket: message too large: secret-body", "frame too large"},
+		{"signalr: unexpected text message after handshake", "unexpected text frame"},
+		{"dcg: reassembled message too large", "reassembly too large"},
+	}
+	for _, tc := range cases {
+		got := classifyRelayFailure(errors.New(tc.in))
+		if got == generic || got != tc.want || strings.Contains(got, "secret") || strings.Contains(got, tc.in) {
+			t.Fatalf("correction off for %q: got %q", tc.in, got)
+		}
+	}
+}
+
 func TestRetryReasonClassifiesRelayFailureWithoutTheBody(t *testing.T) {
 	cases := []struct {
 		in   string

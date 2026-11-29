@@ -4,7 +4,7 @@
 
 This page defines the builtin manifest, configuration, lifecycle, dependency and capability contracts.
 
-The in-process registry ships `linkmyphone.clipboard` and `linkmyphone.notifications`, registered by [`features/catalog.go`](../../features/catalog.go). Each feature package owns its domain behavior. The kernel must not contain feature-specific routes, and feature packages must not import one another directly.
+The in-process registry ships `linkmyphone.clipboard`, `linkmyphone.messages` (read-only SMS, off until enabled) and `linkmyphone.notifications`, registered by [`features/catalog.go`](../../features/catalog.go). Each feature package owns its domain behavior. The kernel must not contain feature-specific routes, and feature packages must not import one another directly.
 
 ## Contract at a glance
 

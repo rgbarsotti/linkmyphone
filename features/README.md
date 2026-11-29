@@ -2,11 +2,12 @@
 
 [Documentation index](../docs/README.md)
 
-The catalog registers two in-process modules: clipboard synchronization and Android notification forwarding. Other Phone Link capabilities are not implemented.
+The catalog registers clipboard synchronization, a read-only SMS count, and Android notification forwarding. Sending messages, calls, and the other Phone Link capabilities are not implemented.
 
 | Feature ID | Package | Behavior |
 | --- | --- | --- |
 | `linkmyphone.clipboard` | [`features/clipboard`](clipboard) | Bidirectional text, HTML and image clipboard sync. |
+| `linkmyphone.messages` | [`features/messages`](messages) | One read-only SMS count on the existing session. Off unless the feature record is enabled. It does not send. |
 | `linkmyphone.notifications` | [`features/notifications`](notifications) | Phone notification display, dismissal, app actions and replies when supported. |
 
 ## Catalog and module boundaries

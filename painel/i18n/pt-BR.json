@@ -12,5 +12,7 @@
   "noPhone": "Nenhum celular nesta conta",
   "startup": "Sobe sozinho quando você entra no Linux.",
   "link": "O ponto apaga quando o celular para de responder.",
-  "working": "Aplicando…"
+  "working": "Aplicando…",
+  "smsOff": "SMS desligado",
+  "smsOn": "SMS ligado"
 }

@@ -40,7 +40,7 @@ Today, it **syncs clipboard text, HTML and images** and **forwards Android notif
 <details>
 <summary><strong>Phone Link capabilities not yet implemented:</strong></summary>
 
-- **Messages:** reading SMS/RCS conversations, sending text messages and MMS media attachments.
+- **Messages:** sending text, MMS and RCS is not implemented. Reading an SMS count is `linkmyphone.messages`, off until that feature record is enabled. It does not send and it does not log message text.
 - **Calls and audio:** incoming and outgoing call notifications, a dialer, and in-call Bluetooth/relay audio routing.
 - **Photos and media:** Android camera-roll browsing, photo synchronization and media caching.
 - **File transfer and sharing:** drag-and-drop file sharing between a Linux desktop and Android.

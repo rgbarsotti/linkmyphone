@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://linkmyphone.local/schema/features/messages/1.0",
+  "title": "LinkMyPhone SMS read configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "request_timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 120000,
+      "default": 10000
+    }
+  }
+}

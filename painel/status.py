@@ -5,6 +5,7 @@ Não lê state.json. Não lê a área de transferência.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -108,13 +109,34 @@ def phone_from_journal(text, now=None):
     return name, session, seen
 
 
-def status_payload(journal_text, running, now=None):
+def features_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "linkmyphone", "features.json")
+
+
+def sms_enabled(path=None):
+    # features.json is the on/off switch. state.json is the account and is not opened.
+    try:
+        with open(path or features_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return False
+    features = data.get("features") if isinstance(data, dict) else None
+    if not isinstance(features, list):
+        return False
+    for item in features:
+        if isinstance(item, dict) and item.get("id") == "linkmyphone.messages":
+            return item.get("enabled") is True
+    return False
+
+
+def status_payload(journal_text, running, now=None, sms=False):
     name, session, seen = phone_from_journal(journal_text, now)
     if not running:
         session = "down"
     elif now is not None and not seen:
         session = "silent"
-    return {"running": running, "phone": name, "session": session}
+    return {"running": running, "phone": name, "session": session, "sms": bool(sms)}
 
 
 def read_status():
@@ -151,7 +173,12 @@ def read_status():
         text=True,
     )
     now = datetime.now().astimezone()
-    return status_payload(journal.stdout + "\n" + name_line.stdout, service_active(), now)
+    return status_payload(
+        journal.stdout + "\n" + name_line.stdout,
+        service_active(),
+        now,
+        sms_enabled(),
+    )
 
 
 def main():

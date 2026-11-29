@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	clipboardfeature "github.com/YMGPwcca/linkmyphone/features/clipboard"
+	messagesfeature "github.com/YMGPwcca/linkmyphone/features/messages"
 	notificationsfeature "github.com/YMGPwcca/linkmyphone/features/notifications"
 	"github.com/YMGPwcca/linkmyphone/runtime/kernel"
 	"github.com/YMGPwcca/linkmyphone/runtime/phonehost"
@@ -35,6 +36,14 @@ func Catalog() ([]Definition, error) {
 	if err != nil {
 		return nil, err
 	}
+	messagesManifest, err := messagesfeature.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	defaultMessagesConfig, err := json.Marshal(messagesfeature.DefaultConfig())
+	if err != nil {
+		return nil, err
+	}
 
 	definitions := []Definition{
 		{
@@ -57,6 +66,17 @@ func Catalog() ([]Definition, error) {
 			},
 			Build: func(session *phonehost.Session) (kernel.Module, error) {
 				return notificationsfeature.New(session)
+			},
+		},
+		{
+			Manifest:      messagesManifest,
+			DefaultConfig: defaultMessagesConfig,
+			Validate: func(raw json.RawMessage) error {
+				_, err := messagesfeature.DecodeConfig(raw)
+				return err
+			},
+			Build: func(session *phonehost.Session) (kernel.Module, error) {
+				return messagesfeature.New(session)
 			},
 		},
 	}
