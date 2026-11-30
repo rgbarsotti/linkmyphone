@@ -60,6 +60,36 @@ func TestCopyPasteIgnoresNotificationPayload(t *testing.T) {
 	}
 }
 
+func TestCopyPasteAcceptsTheClipboardScenarioAndRejectsNotices(t *testing.T) {
+	raw := testPNG(t, 8, 8)
+	scenario, err := app.Marshal(app.ValueSet{"scenario": "CLIPBOARD_CHANGED"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := app.Marshal(app.ValueSet{"scenario": "segredo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := append(copyPastePayload(t, "phoneCommand", raw), scenario...)
+	got, err := ContentFromCopyPaste(command)
+	if err != nil || got.Type != proto.ItemImage || !bytes.Equal(got.Image, raw) {
+		t.Fatalf("command image err=%v type=%v", err, got.Type)
+	}
+	named := copyPastePayload(t, "copypaste_metadata_content", raw)
+	got, err = ContentFromCopyPaste(named)
+	if err != nil || !bytes.Equal(got.Image, raw) {
+		t.Fatalf("named image err=%v", err)
+	}
+	notice := append(copyPastePayload(t, "notifications", raw), scenario...)
+	if _, err = ContentFromCopyPaste(notice); !errors.Is(err, ErrContentUnavailable) {
+		t.Fatalf("notice returned %v", err)
+	}
+	unmarked := append(copyPastePayload(t, "phoneCommand", raw), other...)
+	if _, err = ContentFromCopyPaste(unmarked); !errors.Is(err, ErrContentUnavailable) {
+		t.Fatalf("unmarked command returned %v", err)
+	}
+}
+
 func TestCopyPasteWithoutImageIsUnavailable(t *testing.T) {
 	kind, err := app.Marshal(app.ValueSet{"contentType": "copypaste_metadata"})
 	if err != nil {

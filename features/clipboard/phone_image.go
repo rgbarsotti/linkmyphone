@@ -82,10 +82,10 @@ func (i *instance) runPhoneImages(ctx context.Context) {
 			return i.applyPhoneImage(ctx, content)
 		}, func(err error) {
 			i.reportImageSkip(err)
-		}, func(permission string) {
+		}, func(permission, ecr string) {
 			_, state := i.session.ClipboardState()
 			i.session.MarkClipboardConnected(state)
-			i.noteImagePermission(permission)
+			i.noteImagePermission(permission, ecr)
 		}, func(reason string) {
 			i.noteImage("phone image channel unavailable", reason)
 		}, func(kind string) {
@@ -214,18 +214,25 @@ func (i *instance) noteImage(message, reason string) {
 
 var phoneContentKindToken = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
 
-func (i *instance) noteImagePermission(word string) {
-	switch word {
-	case "yes", "no", "absent":
-	default:
-		word = "absent"
-	}
+func (i *instance) noteImagePermission(permission, ecr string) {
 	kernel.Report(i.reporter, kernel.Event{
 		ModuleID: i.moduleID,
 		Level:    "info",
 		Message:  "phone image channel ready",
-		Fields:   map[string]string{"permission": word},
+		Fields: map[string]string{
+			"permission": fixedYesNo(permission),
+			"ecr":        fixedYesNo(ecr),
+		},
 	})
+}
+
+func fixedYesNo(word string) string {
+	switch word {
+	case "yes", "no", "absent":
+		return word
+	default:
+		return "absent"
+	}
 }
 
 func imagePermission(values app.ValueSet) string {
@@ -290,7 +297,7 @@ func runPhoneImageChannel(
 	timeout time.Duration,
 	apply func(context.Context, clipclient.Content) error,
 	skip func(error),
-	ready func(string),
+	ready func(string, string),
 	unavailable func(string),
 	notice func(string),
 ) {
@@ -333,7 +340,7 @@ func runPhoneImageChannel(
 			if !ok {
 				return
 			}
-			action, content, id, permission, err := classifyPhoneImage(message.Payload, pending)
+			action, content, id, permission, ecr, err := classifyPhoneImage(message.Payload, pending)
 			switch action {
 			case phoneImageApply:
 				if applyErr := apply(ctx, content); applyErr != nil {
@@ -349,7 +356,15 @@ func runPhoneImageChannel(
 				connected = true
 				delay = phoneImageRetryStart
 				stopTimer(arm)
-				ready(permission)
+				if ecr == "no" {
+					if sendErr := sendImageReconcile(ctx, link, target, info, timeout); sendErr != nil {
+						if ctx.Err() != nil {
+							return
+						}
+						unavailable(imageFailReason(sendErr))
+					}
+				}
+				ready(permission, ecr)
 			case phoneImageRejected:
 				if id != pending {
 					continue
@@ -418,43 +433,76 @@ func sendImageConnect(ctx context.Context, link imageTransport, target string, i
 	return id, nil
 }
 
-func classifyPhoneImage(payload []byte, pending string) (phoneImageAction, clipclient.Content, string, string, error) {
+func classifyPhoneImage(payload []byte, pending string) (phoneImageAction, clipclient.Content, string, string, string, error) {
 	envelope, err := app.UnmarshalEnvelope(payload)
 	if err != nil {
-		return phoneImageIgnore, clipclient.Content{}, "", "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", "", nil
 	}
 	route, _ := envelope.Header(platform.HeaderRoute)
 	switch route {
 	case platform.RouteInternalResponse:
 		id, _ := envelope.Header(platform.HeaderOriginalRequestID)
 		if pending == "" || id != pending {
-			return phoneImageIgnore, clipclient.Content{}, "", "", nil
+			return phoneImageIgnore, clipclient.Content{}, "", "", "", nil
 		}
 		values, err := app.Unmarshal(envelope.Payload)
 		if err != nil {
-			return phoneImageRejected, clipclient.Content{}, id, "", nil
+			return phoneImageRejected, clipclient.Content{}, id, "", "", nil
 		}
 		status, ok := values["result"].(int32)
 		if !ok || status != 0 {
-			return phoneImageRejected, clipclient.Content{}, id, "", nil
+			return phoneImageRejected, clipclient.Content{}, id, "", "", nil
 		}
-		return phoneImageReady, clipclient.Content{}, id, imagePermission(values), nil
+		return phoneImageReady, clipclient.Content{}, id, imagePermission(values), imageECR(values), nil
 	case wire.RoutePhoneContent:
 		content, err := clipclient.ContentFromCopyPaste(envelope.Payload)
 		if err == nil {
-			return phoneImageApply, content, "", "", nil
+			return phoneImageApply, content, "", "", "", nil
 		}
 		if errors.Is(err, clipclient.ErrContentTooLarge) || errors.Is(err, clipclient.ErrUnsupportedContent) {
-			return phoneImageSkip, clipclient.Content{}, "", "", err
+			return phoneImageSkip, clipclient.Content{}, "", "", "", err
 		}
 		kind, found, peekErr := app.PeekString(envelope.Payload, "contentType")
 		if peekErr == nil && found && kind == "copypaste_metadata" {
-			return phoneImageSkip, clipclient.Content{}, "", "", clipclient.ErrContentUnavailable
+			return phoneImageSkip, clipclient.Content{}, "", "", "", clipclient.ErrContentUnavailable
 		}
-		return phoneImageIgnore, clipclient.Content{}, "", "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", "", nil
 	default:
-		return phoneImageIgnore, clipclient.Content{}, "", "", nil
+		return phoneImageIgnore, clipclient.Content{}, "", "", "", nil
 	}
+}
+
+func imageECR(values app.ValueSet) string {
+	caps, ok := values["capabilities"].(app.ValueSet)
+	if !ok {
+		return "absent"
+	}
+	flag, ok := caps["notifications"].(int32)
+	if !ok {
+		return "absent"
+	}
+	if flag&2 != 0 {
+		return "yes"
+	}
+	return "no"
+}
+
+func sendImageReconcile(ctx context.Context, link imageTransport, target string, info wire.LocalInfo, timeout time.Duration) error {
+	id, err := newRequestID()
+	if err != nil {
+		return err
+	}
+	values, err := wire.ReconcileRequest(info, id, nil, nil)
+	if err != nil {
+		return err
+	}
+	payload, err := app.MarshalMessage(app.NewRequest(wire.RouteNotifications, id, values))
+	if err != nil {
+		return err
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return link.Send(sendCtx, target, "", dcg.TransportMessageTypeApp, payload)
 }
 
 func imageFailReason(err error) string {

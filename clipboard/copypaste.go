@@ -9,15 +9,17 @@ import (
 const copyPasteContentType = "copypaste_metadata"
 
 // ContentFromCopyPaste reads a phone gallery image from the legacy APP
-// payload. Samsung sends that image as image_bytes beside contentType
-// copypaste_metadata. Any other content type, including notifications, is
-// left untouched and reported as unavailable.
+// payload. The image bytes sit beside a clipboard marker. A notification
+// payload is never read, even when it also carries an image.
 func ContentFromCopyPaste(payload []byte) (Content, error) {
 	kind, found, err := app.PeekString(payload, "contentType")
 	if err != nil {
 		return Content{}, err
 	}
-	if !found || kind != copyPasteContentType {
+	if found && kind == "notifications" {
+		return Content{}, ErrContentUnavailable
+	}
+	if !clipboardFrame(kind, found, payload) {
 		return Content{}, ErrContentUnavailable
 	}
 	raw, found, err := app.PeekBytes(payload, "image_bytes", MaxImageInputBytes)
@@ -31,4 +33,20 @@ func ContentFromCopyPaste(payload []byte) (Content, error) {
 		return Content{}, ErrContentUnavailable
 	}
 	return normalizeImage(raw, MaxImageInputBytes)
+}
+
+func clipboardFrame(kind string, found bool, payload []byte) bool {
+	if found && (kind == copyPasteContentType || kind == "copypaste_metadata_content") {
+		return true
+	}
+	scenario, ok, err := app.PeekString(payload, "scenario")
+	if err != nil || !ok {
+		return false
+	}
+	switch scenario {
+	case "copypaste_metadata", "copypaste_metadata_content", "CLIPBOARD_CHANGED":
+		return true
+	default:
+		return false
+	}
 }
